@@ -135,13 +135,15 @@ void set_leds(byte state, byte master_state ) {
 //      break;
 //  }
 
-  // Turn off rings according to number field
-//   byte rings = (state & NUMBER_FIELD_MASK) >> 4;
-//   for (byte j=3; j > rings; j--) {
-//     for (byte i=0; i < RING_LEDS; i++) {
-//       ledsCHSV[i+(j*RING_LEDS)].val = 0;
-//     }
-//   }
+  // Turn off rings according to number field: how many rings to turn off (0-3), from the last ring down.
+  // 0 = all rings lit, so a sender that doesn't use the field (color 1-5 only) sees no change.
+  // The mission show turns one ring off per chip in a group (4 chips = win, shown with state > 127).
+  byte ringsOff = (state & NUMBER_FIELD_MASK) >> 4;
+  for (byte j = 0; j < ringsOff; j++) {
+    for (byte i=0; i < RING_LEDS; i++) {
+      ledsCHSV[i+((RINGS - 1 - j)*RING_LEDS)].val = 0;
+    }
+  }
   
   for(byte i=0; i<NUM_LEDS; i++) {
     leds[i] = (CRGB)(ledsCHSV[i]);
