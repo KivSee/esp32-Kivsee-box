@@ -2,12 +2,12 @@
 
 # OTA firmware upload script for the RFID boxes
 # Usage: ./ota_upload.sh [box_numbers...]
-#   No arguments: uploads to all boxes (1-5)
+#   No arguments: uploads to all boxes (1-3)
 #   With arguments: uploads only to the specified boxes
 #   Examples:
-#     ./ota_upload.sh           # all boxes 1-5
+#     ./ota_upload.sh           # all boxes 1-3
 #     ./ota_upload.sh 3         # only box3
-#     ./ota_upload.sh 1 4       # only box1 and box4
+#     ./ota_upload.sh 1 3       # only box1 and box3
 #
 # Unlike the rings, a box's name is compiled in (BOX_NAME: MQTT topics, WiFi/OTA
 # hostname), so each box gets its own build. BOX_NAME is passed as a build flag,
@@ -19,11 +19,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PIO_ENV="esp32dev"
 PIO="$HOME/.platformio/penv/Scripts/pio"
 
-# Devices: use arguments if provided, otherwise all boxes 1-5
+# Devices: use arguments if provided, otherwise all boxes 1-3 (there are 3)
 if [ $# -gt 0 ]; then
     DEVICES=("$@")
 else
-    DEVICES=(1 2 3 4 5)
+    DEVICES=(1 2 3)
 fi
 
 for num in "${DEVICES[@]}"; do
