@@ -1,3 +1,4 @@
 .pio
 include/secrets.h
 .vscode/
+include/fw_version_gen.h
