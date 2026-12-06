@@ -61,8 +61,6 @@ unsigned long reader_resets = 0; // hard resets since boot
 const char* reader_state = "starting";
 
 bool send_chip_data = true;
-bool is_old_chip = false;
-byte chip_color = 0x0;
 
 
 // Retained box status: alive plus the RFID reader's health, so a box off USB can be checked
@@ -328,66 +326,50 @@ void loop() {
   Serial.print("found tag ID: ");
   Serial.println(UID);
 
-  // get PICC card type
-  // Serial.print(F("PICC type: "));
-//   MFRC522::PICC_Type piccType = mfrc522.PICC_GetType(mfrc522.uid.sak);
-  // Serial.println(mfrc522.PICC_GetTypeName(piccType));
-
-  // Check for compatibility
-//   if (    piccType != MFRC522::PICC_TYPE_MIFARE_MINI
-//       &&  piccType != MFRC522::PICC_TYPE_MIFARE_1K
-//       &&  piccType != MFRC522::PICC_TYPE_MIFARE_4K) {
-//       Serial.println(F("Not a MIFARE Classic card."));
-//       return;
-//   }
-
-  // perform authentication to open communication
-//   auth_success = authenticate(trailerBlock, key);
-//   if (!auth_success) {
-//     //Serial.println(F("Authentication failed"));
-//     return;
-//   }
-
-  // read the tag to get coded information
-//   read_success = read_block(blockAddr, buffer, size);
-//   if (!read_success) {
-//     //Serial.println(F("Initial read failed, closing connection"));
-//     // Halt PICC
-//     mfrc522.PICC_HaltA();
-//     // Stop encryption on PCD
-//     mfrc522.PCD_StopCrypto1();
-//     return;
-//   }
-
-  // check if its an old chip and encode it with new format
-//   is_old_chip = (buffer[0] != 0x00);  // first byte not 0x00 means old chip
-//   if (is_old_chip) {
-//     dataBlock[1] = buffer[1] & 0x0F; // remove valid and win bits from color byte
-//     dataBlock[15] = 0x04;   // last byte for event track, bit[0] = burnerot2018, bit[1] = contra2019, bit[2] = Midburn2022
-//     write_success = write_and_verify(blockAddr, dataBlock, buffer, size);
-//     if (write_success) {
-//       Serial.println(F("write worked, old chip converted to new format"));
-//     }
-//     else {
-//       Serial.println(F("write failed! aborting chip handling"));
-//       // Halt PICC
-//       mfrc522.PICC_HaltA();
-//       // Stop encryption on PCD
-//       mfrc522.PCD_StopCrypto1();
-//       return;
-//     }
-//   }
-
-  // after changing old chips to new format testing for old chips is done on byte 15 bit[0]
-  is_old_chip = (buffer[15] & 0x01);
-  chip_color = buffer[1]; // color is at byte 1
+  // read the data block (blockAddr, key A in `key`) and send it as "data", 32 hex digits; the show decides
+  // what its bytes mean. Adds ~10-20 ms to a tap. Only a chip whose block was read is sent:
+  // - a failed read (chip pulled away too soon, another key): nothing sent, and the chip isn't halted, so
+  //   the next pass (a frame later) tries again while it is still on the reader;
+  // - not a MIFARE Classic chip: nothing sent, the chip is halted (no retries).
+  static String last_failed_uid;  // a failed read is printed once per chip, not on every retry
+  String data;
+  MFRC522::PICC_Type piccType = mfrc522.PICC_GetType(mfrc522.uid.sak);
+  if (piccType != MFRC522::PICC_TYPE_MIFARE_MINI && piccType != MFRC522::PICC_TYPE_MIFARE_1K
+      && piccType != MFRC522::PICC_TYPE_MIFARE_4K) {
+    Serial.printf("chip data: not a MIFARE Classic chip (%s), not sent\n", mfrc522.PICC_GetTypeName(piccType));
+    mfrc522.PICC_HaltA();
+    return;
+  }
+  uint32_t read_start = micros();
+  byte size = sizeof(buffer);
+  MFRC522::StatusCode status = mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, trailerBlock, &key,
+                                                        &(mfrc522.uid));
+  if (status == MFRC522::STATUS_OK) {
+    status = mfrc522.MIFARE_Read(blockAddr, buffer, &size);
+  }
+  if (status != MFRC522::STATUS_OK) {
+    if (UID != last_failed_uid) {
+      Serial.printf("chip data: read failed (%s), not sent; retrying while the chip is there\n",
+                    mfrc522.GetStatusCodeName(status));
+      last_failed_uid = UID;
+    }
+    mfrc522.PCD_StopCrypto1();
+    return;
+  }
+  last_failed_uid = "";
+  for (byte i = 0; i < 16; i++) {
+    char hex[3];
+    snprintf(hex, sizeof(hex), "%02x", buffer[i]);
+    data += hex;
+  }
+  Serial.printf("chip data (block %d, %lu us): %s\n", blockAddr, (unsigned long)(micros() - read_start),
+                data.c_str());
 
   if (mqttClient.connected() && send_chip_data) {
     JsonDocument chip_data;
     chip_data["UID"] = UID;
-    chip_data["color"] = chip_color;
-    chip_data["old_chip"] = is_old_chip;
-    char chip_data_buffer[128];  // fits a 10-byte (20 hex digit) uid
+    chip_data["data"] = data;
+    char chip_data_buffer[128];  // fits a 10-byte (20 hex digit) uid and 16 data bytes (32 hex digits)
     serializeJson(chip_data, chip_data_buffer, sizeof(chip_data_buffer));
     mqttClient.publish(MQTT_TOPIC_CHIP, MQTT_TOPIC_CHIP_QoS, false, chip_data_buffer);
     Serial.print("Sending chip data: ");
