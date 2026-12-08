@@ -327,14 +327,17 @@ void loop() {
   Serial.println(UID);
 
   // read the data block (blockAddr, key A in `key`) and send it as "data", 32 hex digits, for the tap log.
-  // Adds ~10-20 ms to a tap. The UID is sent either way: a chip whose block can't be read (pulled away too
-  // soon, another key, not a MIFARE Classic chip) is sent without "data".
+  // Adds ~10-20 ms to a tap. A MIFARE Classic chip whose block can't be read (pulled away too soon, another
+  // key) is sent without "data". A chip that isn't a MIFARE Classic isn't sent at all (halted, no retries).
   String data;
   MFRC522::PICC_Type piccType = mfrc522.PICC_GetType(mfrc522.uid.sak);
   if (piccType != MFRC522::PICC_TYPE_MIFARE_MINI && piccType != MFRC522::PICC_TYPE_MIFARE_1K
       && piccType != MFRC522::PICC_TYPE_MIFARE_4K) {
-    Serial.printf("chip data: not a MIFARE Classic chip (%s), UID only\n", mfrc522.PICC_GetTypeName(piccType));
-  } else {
+    Serial.printf("chip data: not a MIFARE Classic chip (%s), not sent\n", mfrc522.PICC_GetTypeName(piccType));
+    mfrc522.PICC_HaltA();
+    return;
+  }
+  {
     uint32_t read_start = micros();
     byte size = sizeof(buffer);
     MFRC522::StatusCode status = mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, trailerBlock, &key,
