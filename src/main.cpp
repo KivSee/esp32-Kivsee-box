@@ -326,49 +326,39 @@ void loop() {
   Serial.print("found tag ID: ");
   Serial.println(UID);
 
-  // read the data block (blockAddr, key A in `key`) and send it as "data", 32 hex digits; the show decides
-  // what its bytes mean. Adds ~10-20 ms to a tap. Only a chip whose block was read is sent:
-  // - a failed read (chip pulled away too soon, another key): nothing sent, and the chip isn't halted, so
-  //   the next pass (a frame later) tries again while it is still on the reader;
-  // - not a MIFARE Classic chip: nothing sent, the chip is halted (no retries).
-  static String last_failed_uid;  // a failed read is printed once per chip, not on every retry
+  // read the data block (blockAddr, key A in `key`) and send it as "data", 32 hex digits, for the tap log.
+  // Adds ~10-20 ms to a tap. The UID is sent either way: a chip whose block can't be read (pulled away too
+  // soon, another key, not a MIFARE Classic chip) is sent without "data".
   String data;
   MFRC522::PICC_Type piccType = mfrc522.PICC_GetType(mfrc522.uid.sak);
   if (piccType != MFRC522::PICC_TYPE_MIFARE_MINI && piccType != MFRC522::PICC_TYPE_MIFARE_1K
       && piccType != MFRC522::PICC_TYPE_MIFARE_4K) {
-    Serial.printf("chip data: not a MIFARE Classic chip (%s), not sent\n", mfrc522.PICC_GetTypeName(piccType));
-    mfrc522.PICC_HaltA();
-    return;
-  }
-  uint32_t read_start = micros();
-  byte size = sizeof(buffer);
-  MFRC522::StatusCode status = mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, trailerBlock, &key,
-                                                        &(mfrc522.uid));
-  if (status == MFRC522::STATUS_OK) {
-    status = mfrc522.MIFARE_Read(blockAddr, buffer, &size);
-  }
-  if (status != MFRC522::STATUS_OK) {
-    if (UID != last_failed_uid) {
-      Serial.printf("chip data: read failed (%s), not sent; retrying while the chip is there\n",
-                    mfrc522.GetStatusCodeName(status));
-      last_failed_uid = UID;
+    Serial.printf("chip data: not a MIFARE Classic chip (%s), UID only\n", mfrc522.PICC_GetTypeName(piccType));
+  } else {
+    uint32_t read_start = micros();
+    byte size = sizeof(buffer);
+    MFRC522::StatusCode status = mfrc522.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, trailerBlock, &key,
+                                                          &(mfrc522.uid));
+    if (status == MFRC522::STATUS_OK) {
+      status = mfrc522.MIFARE_Read(blockAddr, buffer, &size);
     }
-    mfrc522.PCD_StopCrypto1();
-    return;
+    if (status != MFRC522::STATUS_OK) {
+      Serial.printf("chip data: read failed (%s), UID only\n", mfrc522.GetStatusCodeName(status));
+    } else {
+      for (byte i = 0; i < 16; i++) {
+        char hex[3];
+        snprintf(hex, sizeof(hex), "%02x", buffer[i]);
+        data += hex;
+      }
+      Serial.printf("chip data (block %d, %lu us): %s\n", blockAddr, (unsigned long)(micros() - read_start),
+                    data.c_str());
+    }
   }
-  last_failed_uid = "";
-  for (byte i = 0; i < 16; i++) {
-    char hex[3];
-    snprintf(hex, sizeof(hex), "%02x", buffer[i]);
-    data += hex;
-  }
-  Serial.printf("chip data (block %d, %lu us): %s\n", blockAddr, (unsigned long)(micros() - read_start),
-                data.c_str());
 
   if (mqttClient.connected() && send_chip_data) {
     JsonDocument chip_data;
     chip_data["UID"] = UID;
-    chip_data["data"] = data;
+    if (data.length()) chip_data["data"] = data;
     char chip_data_buffer[128];  // fits a 10-byte (20 hex digit) uid and 16 data bytes (32 hex digits)
     serializeJson(chip_data, chip_data_buffer, sizeof(chip_data_buffer));
     mqttClient.publish(MQTT_TOPIC_CHIP, MQTT_TOPIC_CHIP_QoS, false, chip_data_buffer);
